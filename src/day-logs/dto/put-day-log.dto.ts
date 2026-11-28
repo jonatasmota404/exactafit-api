@@ -10,9 +10,8 @@ import {
 import { DATE_ONLY } from '../../me/dto/update-profile.dto';
 
 export class DayLogParamDto {
-  // Mesmas regras de ListMealLogsDto (strict recusa 2026-02-30); ano 0000–0099 também é recusado.
+  // Mesmas regras de ListMealLogsDto: strict recusa 2026-02-30 e os anos 0000–0099.
   @Matches(DATE_ONLY)
-  @Matches(/^(?!00)/)
   @IsISO8601({ strict: true })
   date!: string;
 }
