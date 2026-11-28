@@ -1,6 +1,10 @@
-import { HttpException, Injectable } from '@nestjs/common';
-import { plainToInstance } from 'class-transformer';
-import { isUUID, validate } from 'class-validator';
+import {
+  BadRequestException,
+  HttpException,
+  Injectable,
+  ValidationPipe,
+} from '@nestjs/common';
+import { isUUID } from 'class-validator';
 import { CreateMealLogDto } from '../meal-logs/dto/create-meal-log.dto';
 import { MealLogsService } from '../meal-logs/meal-logs.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -21,6 +25,12 @@ type Prepared<T> = {
   valid: Valid<T>[];
   finish: () => void;
 };
+
+const itemPipe = new ValidationPipe({
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  transform: true,
+});
 
 const fail = (
   id: string | null,
@@ -86,17 +96,19 @@ export class SyncService {
         continue;
       }
       if (id !== null) firstOf.set(id, index);
-      const dto = plainToInstance(cls, item);
-      const errors = await validate(dto, {
-        whitelist: true,
-        forbidNonWhitelisted: true,
-      });
-      if (errors.length > 0) {
-        results[index] = fail(
-          id,
-          400,
-          errors.flatMap((e) => Object.values(e.constraints ?? {})),
-        );
+      // Mesmo pipe e opções do main.ts: a mensagem (inclusive de items aninhados) é a da rota.
+      let dto: T;
+      try {
+        dto = (await itemPipe.transform(item, {
+          type: 'body',
+          metatype: cls,
+        })) as T;
+      } catch (e) {
+        if (!(e instanceof BadRequestException)) throw e;
+        const { message } = e.getResponse() as {
+          message: ItemError['message'];
+        };
+        results[index] = fail(id, 400, message);
         continue;
       }
       valid.push({ index, dto: { ...dto, id: dto.id.toLowerCase() } });
