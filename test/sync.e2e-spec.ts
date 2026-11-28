@@ -870,6 +870,27 @@ describe('Sincronismo (tarefa 17a)', () => {
         expect(await mealCount(u)).toBe(1);
       });
 
+      // Revisão do 17b: erro dentro de items (validação aninhada) não pode voltar com message vazia.
+      it('formato inválido dentro de items → error 400 com a mesma mensagem do POST /meal-logs', async () => {
+        const u = await signUp();
+        const d = await createDiet(u);
+        const badGrams = meal(d, { items: [{ foodId: d.foodId, grams: -5 }] });
+        const badFood = meal(d, { items: [{ foodId: 'x', grams: 100 }] });
+        const res = await syncOk(u, { mealLogs: [badGrams, badFood] });
+        for (const [i, b] of [badGrams, badFood].entries()) {
+          const single = await postMeal(u, { ...b, id: randomUUID() });
+          expect(single.status).toBe(400);
+          const message = (single.body as { message: string[] }).message;
+          expect(message.length).toBeGreaterThan(0);
+          expect(res.mealLogs[i]).toEqual({
+            id: b.id,
+            status: 'error',
+            error: { statusCode: 400, message },
+          });
+        }
+        expect(await mealCount(u)).toBe(0);
+      });
+
       it('id repetido no lote segue a regra do C5', async () => {
         const u = await signUp();
         const d = await createDiet(u);
