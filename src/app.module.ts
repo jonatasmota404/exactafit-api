@@ -15,6 +15,7 @@ import { MealTemplatesModule } from './meal-templates/meal-templates.module';
 import { MealLogsModule } from './meal-logs/meal-logs.module';
 import { TodayModule } from './today/today.module';
 import { SyncModule } from './sync/sync.module';
+import { DayLogsModule } from './day-logs/day-logs.module';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { SyncModule } from './sync/sync.module';
     MealLogsModule,
     TodayModule,
     SyncModule,
+    DayLogsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

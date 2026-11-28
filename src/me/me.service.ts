@@ -9,6 +9,7 @@ const SELECT = {
   birthDate: true,
   heightCm: true,
   timezone: true,
+  stepsGoal: true,
 } as const;
 
 @Injectable()
@@ -20,12 +21,14 @@ export class MeService {
     birthDate: Date | null;
     heightCm: number | null;
     timezone: string;
+    stepsGoal: number | null;
   }) {
     return {
       sex: u.sex,
       birthDate: u.birthDate ? u.birthDate.toISOString().slice(0, 10) : null,
       heightCm: u.heightCm,
       timezone: u.timezone,
+      stepsGoal: u.stepsGoal,
     };
   }
 
@@ -64,6 +67,7 @@ export class MeService {
     const data: Prisma.UserUpdateInput = {};
     if (dto.sex !== undefined) data.sex = dto.sex;
     if (dto.heightCm !== undefined) data.heightCm = dto.heightCm;
+    if (dto.stepsGoal !== undefined) data.stepsGoal = dto.stepsGoal;
     if (dto.birthDate !== undefined) {
       data.birthDate =
         dto.birthDate === null ? null : this.parseBirthDate(dto.birthDate);

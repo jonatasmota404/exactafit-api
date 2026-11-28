@@ -1,4 +1,5 @@
 // Tarefa 9 (docs/plans/2026-11-11-perfil-e-usuario-ativo.md): GET e PATCH /me/profile.
+// Tarefa 15b (docs/plans/2026-11-28-passos.md, C1): meta de passos (stepsGoal) no perfil.
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import request from 'supertest';
@@ -13,6 +14,7 @@ type Profile = {
   birthDate: string | null;
   heightCm: number | null;
   timezone: string;
+  stepsGoal: number | null;
 };
 
 const DEFAULT: Profile = {
@@ -20,6 +22,7 @@ const DEFAULT: Profile = {
   birthDate: null,
   heightCm: null,
   timezone: 'America/Sao_Paulo',
+  stepsGoal: null,
 };
 
 const HOUR = 60 * 60 * 1000;
@@ -79,20 +82,21 @@ describe('Perfil do usuário (tarefa 9)', () => {
     await app.close();
   });
 
-  it('C1: perfil padrão de usuário recém-cadastrado, só com os 4 campos', async () => {
+  it('C1: perfil padrão de usuário recém-cadastrado, só com os 5 campos (stepsGoal null)', async () => {
     const u = await signUp();
     const res = await getProfile(u);
     expect(res.status).toBe(200);
     expect(res.body).toEqual(DEFAULT);
   });
 
-  it('C2: grava e devolve os 4 campos; o GET seguinte devolve o mesmo', async () => {
+  it('C2: grava e devolve os 5 campos; o GET seguinte devolve o mesmo', async () => {
     const u = await signUp();
     const body: Profile = {
       sex: 'F',
       birthDate: '1990-05-20',
       heightCm: 168,
       timezone: 'America/Manaus',
+      stepsGoal: 8000,
     };
     const res = await patchProfile(u, body);
     expect(res.status).toBe(200);
@@ -107,6 +111,7 @@ describe('Perfil do usuário (tarefa 9)', () => {
       birthDate: '1985-01-02',
       heightCm: 180,
       timezone: 'Europe/Lisbon',
+      stepsGoal: 9000,
     };
     await patchProfile(u, full).expect(200);
 
@@ -122,6 +127,7 @@ describe('Perfil do usuário (tarefa 9)', () => {
       sex: null,
       birthDate: null,
       heightCm: null,
+      stepsGoal: null,
     });
     expect(cleared.status).toBe(200);
     expect(cleared.body).toEqual({
@@ -129,6 +135,7 @@ describe('Perfil do usuário (tarefa 9)', () => {
       birthDate: null,
       heightCm: null,
       timezone: 'Europe/Lisbon',
+      stepsGoal: null,
     });
     expect((await getProfile(u)).body).toEqual(cleared.body);
   });
@@ -140,6 +147,7 @@ describe('Perfil do usuário (tarefa 9)', () => {
       birthDate: '1970-07-07',
       heightCm: 160,
       timezone: 'America/Recife',
+      stepsGoal: 7000,
     };
 
     beforeAll(async () => {
@@ -172,6 +180,10 @@ describe('Perfil do usuário (tarefa 9)', () => {
       ['timezone com 65 caracteres', () => ({ timezone: 'A'.repeat(65) })],
       ['campo desconhecido deactivatedAt', () => ({ deactivatedAt: null })],
       ['campo desconhecido email', () => ({ email: 'x@example.com' })],
+      ['stepsGoal 999', () => ({ stepsGoal: 999 })],
+      ['stepsGoal 30001', () => ({ stepsGoal: 30001 })],
+      ['stepsGoal 8000.5', () => ({ stepsGoal: 8000.5 })],
+      ['stepsGoal "8000" (texto)', () => ({ stepsGoal: '8000' })],
     ];
 
     for (const [name, body] of invalid) {
@@ -189,6 +201,8 @@ describe('Perfil do usuário (tarefa 9)', () => {
       ['birthDate hoje em UTC', () => ({ birthDate: day(Date.now()) })],
       ['timezone "UTC"', () => ({ timezone: 'UTC' })],
       ['timezone "Europe/Lisbon"', () => ({ timezone: 'Europe/Lisbon' })],
+      ['stepsGoal 1000', () => ({ stepsGoal: 1000 })],
+      ['stepsGoal 30000', () => ({ stepsGoal: 30000 })],
     ];
 
     for (const [name, body] of accepted) {
