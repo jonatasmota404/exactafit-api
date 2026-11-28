@@ -104,6 +104,7 @@ model User {
   birthDate DateTime? @db.Date @map("birth_date")
   heightCm Int? @map("height_cm")
   timezone String @default("America/Sao_Paulo") @db.VarChar(64)
+  stepsGoal Int? @map("steps_goal")
   deactivatedAt DateTime? @map("deactivated_at")
 
   workouts        Workout[]
@@ -114,6 +115,7 @@ model User {
   foodYields      FoodYield[]
   dietPlans       DietPlan[]
   mealLogs        MealLog[]
+  dayLogs         DayLog[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -450,4 +452,21 @@ model MealLogItem {
   @@index([mealLogId])
   @@index([foodId])
   @@map("meal_log_items")
+}
+
+// Passos do dia (tarefa 15b, PS1-PS7): um registro por (usuário, dia); stepsGoal é a meta do perfil no primeiro registro.
+model DayLog {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  date      DateTime @db.Date
+  marked    Boolean
+  steps     Int?
+  stepsGoal Int?     @map("steps_goal")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, date])
+  @@map("day_logs")
 }

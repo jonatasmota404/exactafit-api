@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { MealLogsService } from '../meal-logs/meal-logs.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { goalMet } from '../day-logs/goal-met';
 import { cycleDay } from './cycle';
 
 const NOT_IN_PLAN = 'Tipo de dia não pertence ao plano ativo';
@@ -26,9 +27,9 @@ export class TodayService {
   ) {}
 
   async get(userId: string, dateParam?: string, dayTypeId?: string) {
-    const { timezone } = await this.prisma.user.findUniqueOrThrow({
+    const { timezone, stepsGoal } = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { timezone: true },
+      select: { timezone: true, stepsGoal: true },
     });
     const date =
       dateParam ??
@@ -36,7 +37,7 @@ export class TodayService {
         new Date(),
       );
 
-    const [program, plan, logs] = await Promise.all([
+    const [program, plan, logs, dayLog] = await Promise.all([
       this.prisma.program.findFirst({ where: { userId, active: true } }),
       this.prisma.dietPlan.findFirst({
         where: { userId, active: true },
@@ -49,6 +50,9 @@ export class TodayService {
         },
       }),
       this.mealLogs.list(userId, date),
+      this.prisma.dayLog.findUnique({
+        where: { userId_date: { userId, date: new Date(`${date}T00:00:00Z`) } },
+      }),
     ]);
 
     let workouts: { id: string; name: string; order: number }[] = [];
@@ -121,6 +125,14 @@ export class TodayService {
       otherLogs: logs.filter(
         (l) => !l.mealSlotId || !planSlotIds.has(l.mealSlotId),
       ),
+      steps: {
+        goal: dayLog ? dayLog.stepsGoal : stepsGoal,
+        marked: dayLog?.marked ?? false,
+        count: dayLog?.steps ?? null,
+        goalMet: dayLog
+          ? goalMet(dayLog.marked, dayLog.steps, dayLog.stepsGoal)
+          : false,
+      },
       consumed: {
         kcal: total('kcal') ?? '0',
         proteinG: total('proteinG') ?? '0',

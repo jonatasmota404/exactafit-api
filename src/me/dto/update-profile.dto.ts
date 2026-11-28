@@ -14,7 +14,7 @@ export const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 // timezone: null falha o validador de tipo (400); só undefined é ignorado.
 const present = (_: unknown, v: unknown) => v !== undefined;
-// sex, birthDate e heightCm: null limpa o campo.
+// sex, birthDate, heightCm e stepsGoal: null limpa o campo.
 const nullable = (_: unknown, v: unknown) => v !== undefined && v !== null;
 
 export class UpdateProfileDto {
@@ -31,6 +31,12 @@ export class UpdateProfileDto {
   @Min(100)
   @Max(250)
   heightCm?: number | null;
+
+  @ValidateIf(nullable)
+  @IsInt()
+  @Min(1000)
+  @Max(30000)
+  stepsGoal?: number | null;
 
   @ValidateIf(present)
   @IsString()
