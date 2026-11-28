@@ -1,5 +1,6 @@
 // Tarefa 15: GET /today — refeições do plano ativo, treino do dia pelo ciclo e caminhada.
 // Critérios C1–C10 aprovados na conversa (risco médio; vão para a descrição do PR).
+// Tarefa 15b (docs/plans/2026-11-28-passos.md, C8): passos no GET /today.
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import request from 'supertest';
@@ -237,6 +238,7 @@ describe('Hoje (tarefa 15)', () => {
         userIds,
       );
       for (const table of [
+        'day_logs',
         'meal_logs',
         'diet_plans',
         'foods',
@@ -642,5 +644,79 @@ describe('Hoje (tarefa 15)', () => {
     );
     expect(res.status).toBe(400);
     expect(message(res)).toBe(NOT_IN_PLAN);
+  });
+
+  describe('C8 (tarefa 15b): passos no Hoje', () => {
+    const setGoal = (u: User, stepsGoal: number | null) =>
+      request(http())
+        .patch('/me/profile')
+        .set(auth(u))
+        .send({ stepsGoal })
+        .expect(200);
+    const putDay = (u: User, date: string, body: Record<string, unknown>) =>
+      request(http()).put(`/day-logs/${date}`).set(auth(u)).send(body);
+    const steps = async (u: User, date: string) => {
+      const res = await request(http())
+        .get(`/today?date=${date}`)
+        .set(auth(u))
+        .expect(200);
+      return (res.body as { steps: unknown }).steps;
+    };
+
+    it('dia com registro traz os valores do dia; meta batida só pelo número', async () => {
+      const u = await signUp();
+      await setGoal(u, 8000);
+      await putDay(u, MONDAY, { marked: false, steps: 9000 }).expect(200);
+      expect(await steps(u, MONDAY)).toEqual({
+        goal: 8000,
+        marked: false,
+        count: 9000,
+        goalMet: true,
+      });
+      await putDay(u, TUESDAY, { marked: true }).expect(200);
+      expect(await steps(u, TUESDAY)).toEqual({
+        goal: 8000,
+        marked: true,
+        count: null,
+        goalMet: true,
+      });
+    });
+
+    it('dia sem registro traz a meta atual, sem marcação e sem número', async () => {
+      const u = await signUp();
+      expect(await steps(u, WEDNESDAY)).toEqual({
+        goal: null,
+        marked: false,
+        count: null,
+        goalMet: false,
+      });
+      await setGoal(u, 10000);
+      expect(await steps(u, WEDNESDAY)).toEqual({
+        goal: 10000,
+        marked: false,
+        count: null,
+        goalMet: false,
+      });
+    });
+
+    it('o resto da resposta do GET /today não muda', async () => {
+      const u = await signUp();
+      const res = await request(http())
+        .get(`/today?date=${MONDAY}`)
+        .set(auth(u))
+        .expect(200);
+      expect(Object.keys(res.body as object).sort()).toEqual(
+        [
+          'consumed',
+          'date',
+          'diet',
+          'otherLogs',
+          'program',
+          'steps',
+          'walk',
+          'workouts',
+        ].sort(),
+      );
+    });
   });
 });
