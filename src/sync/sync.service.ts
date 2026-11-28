@@ -1,6 +1,8 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { isUUID, validate } from 'class-validator';
+import { CreateMealLogDto } from '../meal-logs/dto/create-meal-log.dto';
+import { MealLogsService } from '../meal-logs/meal-logs.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SessionsService } from '../sessions/sessions.service';
 import { SyncDto, SyncSessionDto, SyncSetDto } from './dto/sync.dto';
@@ -35,6 +37,7 @@ export class SyncService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionsService,
+    private readonly mealLogs: MealLogsService,
   ) {}
 
   async sync(userId: string, body: SyncDto) {
@@ -43,14 +46,19 @@ export class SyncService {
       SyncSessionDto,
     );
     const setItems = await this.prepare(body.sets ?? [], SyncSetDto);
+    const mealLogItems = await this.prepare(
+      body.mealLogs ?? [],
+      CreateMealLogDto,
+    );
 
     const autoClosedSessionIds = await this.syncSessions(userId, sessionItems);
     await this.syncSets(userId, setItems);
+    await this.syncMealLogs(userId, mealLogItems);
 
     return {
       sessions: sessionItems.results,
       sets: setItems.results,
-      mealLogs: [],
+      mealLogs: mealLogItems.results,
       autoClosedSessionIds,
     };
   }
@@ -229,16 +237,33 @@ export class SyncService {
     return autoClosed;
   }
 
-  // Séries depois, item a item, pela lógica da rota individual; erro conhecido vira item error.
+  // Séries depois, item a item, pela lógica da rota individual.
   private async syncSets(userId: string, items: Prepared<SyncSetDto>) {
+    await this.syncEach(items, async ({ sessionId, ...set }) => {
+      const { created } = await this.sessions.createSet(userId, sessionId, set);
+      return created;
+    });
+  }
+
+  // Registros de refeição por último, item a item, pela lógica do POST /meal-logs.
+  private async syncMealLogs(
+    userId: string,
+    items: Prepared<CreateMealLogDto>,
+  ) {
+    await this.syncEach(items, async (dto) => {
+      const { created } = await this.mealLogs.create(userId, dto);
+      return created;
+    });
+  }
+
+  // Erro conhecido (400/404/409/410) vira item error; outro erro sobe.
+  private async syncEach<T extends { id: string }>(
+    items: Prepared<T>,
+    run: (dto: T) => Promise<boolean>,
+  ) {
     for (const { index, dto } of items.valid) {
-      const { sessionId, ...set } = dto;
       try {
-        const { created } = await this.sessions.createSet(
-          userId,
-          sessionId,
-          set,
-        );
+        const created = await run(dto);
         items.results[index] = {
           id: dto.id,
           status: created ? 'created' : 'existing',
