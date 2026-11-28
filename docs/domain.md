@@ -39,12 +39,12 @@ Ver [`produto.md`](produto.md), o [ADR 0011](adr/0011-app-generico-plano-e-dado.
 - **Conflito com S3:** se o sincronismo trouxer mais de uma sessão aberta do mesmo usuário, a API aceita todas e deixa aberta a de `startedAt` mais recente, encerrando as demais (critério revisado em 2026-10-12; o inicial era a ordem de chegada, que encerrava a sessão de hoje quando uma esquecida chegava tarde). Exceção de S3 só para o sincronismo.
 - **Datas:** o aparelho envia `startedAt` e `finishedAt` (S1 muda; hoje é `now()` do servidor).
 - **Resolvido depois:** `finishedAt` das encerradas = `startedAt` (S3); a data do cliente não é validada (S1); datas em UTC; duplicata de série evitada pelo id do cliente e pela constraint de S8.
-- **Sincronismo (`POST /sync`, tarefa 17; [ADR 0016](adr/0016-contrato-do-sync.md)).** Decisões do humano em 2026-11-25. **Implementado em 2026-11-25 para sessões e séries (tarefa 17a)**; registros de refeição na 17b.
+- **Sincronismo (`POST /sync`, tarefa 17; [ADR 0016](adr/0016-contrato-do-sync.md)).** Decisões do humano em 2026-11-25. **Implementado em 2026-11-25 para sessões e séries (tarefa 17a) e em 2026-11-28 para registros de refeição (tarefa 17b)**.
   - **Y1.** O lote **só cria**: sessões (com `finishedAt` se encerradas offline), séries e registros de refeição. Corrigir e apagar continuam pelas rotas individuais.
   - **Y2.** Resultado **por item** (`created`, `existing`, `closed` ou `error` com o código e a mensagem da rota individual); itens bons são gravados; só corpo que não é lote dá 400 inteiro. Limite de corpo de 100 KB (413), sem teto de itens.
   - **Y3. Encerrar pelo lote:** sessão aberta no servidor que chega com `finishedAt` é encerrada (`closed`); já encerrada, nada muda (S9; vale o primeiro encerramento). O lote nunca muda `startedAt`.
   - **Y4.** `id` repetido no mesmo lote (comparado em minúsculas): vale a primeira ocorrência; as seguintes recebem `existing` ou o mesmo erro. Item que não é objeto dá erro 400 só nele. `finishedAt: null` no item vale como sessão aberta.
-  - **Y5.** Ordem: sessões (com a disputa de S3, numa transação que trava o usuário) → séries → registros de refeição; séries podem apontar para sessões do mesmo lote.
+  - **Y5.** Ordem: sessões (com a disputa de S3, numa transação que trava o usuário) → séries → registros de refeição; séries podem apontar para sessões do mesmo lote. Os registros de refeição (`mealLogs`, 17b) são processados depois das séries, item a item, com a lógica do `POST /meal-logs`; erro conhecido (400/404/409/410) vira item `error` com o código e a mensagem da rota.
 - ADR: [0004](adr/0004-uso-offline-e-sincronizacao.md).
 
 ### (b) Catálogo de exercícios — DECIDIDO (muda o código)

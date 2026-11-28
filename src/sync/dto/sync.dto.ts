@@ -14,7 +14,6 @@ import {
 import { CreateSetDto } from '../../sessions/dto/create-set.dto';
 
 // Topo do lote: cada item é validado à parte (SyncService), para um item ruim não derrubar os outros.
-// mealLogs entra no 17b; até lá, um mealLogs no corpo é campo desconhecido (400).
 export class SyncDto {
   @IsOptional()
   @IsArray()
@@ -23,6 +22,10 @@ export class SyncDto {
   @IsOptional()
   @IsArray()
   sets?: unknown[];
+
+  @IsOptional()
+  @IsArray()
+  mealLogs?: unknown[];
 }
 
 // Sessão do lote: CreateSessionDto + finishedAt (mesmo formato do UpdateSessionDto). null vale como ausente.

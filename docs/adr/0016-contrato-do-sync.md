@@ -10,7 +10,7 @@ O [ADR 0004](0004-uso-offline-e-sincronizacao.md) decidiu que o treino funciona 
 ## Decisão
 
 ### Escopo do lote
-- `POST /sync` autenticado só **cria**: sessões, séries e registros de refeição (os registros entram no PR 17b).
+- `POST /sync` autenticado só **cria**: sessões, séries e registros de refeição (implementados no PR 17b, em 2026-11-28: processados depois das séries, item a item, com a lógica do `POST /meal-logs`).
 - Corrigir e apagar continuam pelas rotas individuais.
 
 ### Corpo

@@ -1,4 +1,4 @@
-// Tarefa 17a-2: POST /sync com sessões e séries (S3 no lote).
+// Tarefa 17a-2: POST /sync com sessões e séries (S3 no lote). Tarefa 17b: registros de refeição (C13 e C14).
 // Critérios C1–C10 do plano docs/plans/2026-11-25-sincronismo.md; as corridas só online
 // e o índice (C10 e C11) estão em test/sessions-uma-aberta.e2e-spec.ts (17a-1).
 import { Test, TestingModule } from '@nestjs/testing';
@@ -159,12 +159,28 @@ describe('Sincronismo (tarefa 17a)', () => {
   afterAll(async () => {
     // Histórico sem cascade (ADR 0001): séries → sessões → treinos → exercícios → usuários.
     if (userIds.length) {
+      // 17b: itens → registros de refeição, antes dos planos e alimentos (no fim).
+      await prisma.$executeRawUnsafe(
+        `DELETE FROM meal_log_items WHERE meal_log_id IN
+           (SELECT id FROM meal_logs WHERE user_id = ANY($1::text[]))`,
+        userIds,
+      );
+      await prisma.$executeRawUnsafe(
+        'DELETE FROM meal_logs WHERE user_id = ANY($1::text[])',
+        userIds,
+      );
       await prisma.$executeRawUnsafe(
         `DELETE FROM set_logs WHERE session_id IN
            (SELECT id FROM workout_sessions WHERE user_id = ANY($1::text[]))`,
         userIds,
       );
-      for (const table of ['workout_sessions', 'workouts', 'exercises']) {
+      for (const table of [
+        'workout_sessions',
+        'workouts',
+        'exercises',
+        'diet_plans',
+        'foods',
+      ]) {
         await prisma.$executeRawUnsafe(
           `DELETE FROM ${table} WHERE user_id = ANY($1::text[])`,
           userIds,
@@ -648,6 +664,281 @@ describe('Sincronismo (tarefa 17a)', () => {
         expect([201, 409]).toContain(online.status);
         expect(await openOf(u)).toHaveLength(1);
       }
+    });
+  });
+
+  // Tarefa 17b: registros de refeição no lote (C13 e C14).
+  describe('17b: registros de refeição no lote', () => {
+    type Diet = {
+      slotId: string;
+      otherSlotId: string;
+      templateId: string;
+      foodId: string;
+    };
+
+    const createDiet = async (u: User): Promise<Diet> => {
+      const plan = await request(http())
+        .post('/diet-plans')
+        .set(auth(u))
+        .send({
+          name: `Plano ${randomUUID()}`,
+          mealSlots: [
+            { name: 'Almoço', order: 1 },
+            { name: 'Jantar', order: 2 },
+          ],
+          dayTypes: [{ name: 'Todos', order: 1, kcal: 2400 }],
+          trainingDayTypeOrder: 1,
+          restDayTypeOrder: 1,
+        })
+        .expect(201);
+      const p = plan.body as {
+        id: string;
+        mealSlots: { id: string; name: string }[];
+      };
+      const slotId = p.mealSlots.find((m) => m.name === 'Almoço')!.id;
+      const otherSlotId = p.mealSlots.find((m) => m.name === 'Jantar')!.id;
+      const food = await request(http())
+        .post('/foods')
+        .set(auth(u))
+        .send({
+          name: `Frango ${randomUUID().slice(0, 8)}`,
+          state: 'COOKED',
+          kcal: 159,
+          proteinG: 32,
+          carbsG: 0,
+          fatG: 2.5,
+        })
+        .expect(201);
+      const foodId = (food.body as { id: string }).id;
+      const tpl = await request(http())
+        .post(`/diet-plans/${p.id}/meal-templates`)
+        .set(auth(u))
+        .send({
+          mealSlotId: slotId,
+          name: `Prato ${randomUUID().slice(0, 8)}`,
+          order: 1,
+          kind: 'COMPONENTS',
+          components: [
+            {
+              name: 'P',
+              targetType: 'WEIGHT',
+              targetValue: 150,
+              foodIds: [foodId],
+            },
+          ],
+        })
+        .expect(201);
+      return {
+        slotId,
+        otherSlotId,
+        templateId: (tpl.body as { id: string }).id,
+        foodId,
+      };
+    };
+
+    const meal = (d: Diet, extra: Record<string, unknown> = {}) => ({
+      id: randomUUID(),
+      eatenAt: T(12),
+      mealSlotId: d.slotId,
+      mealTemplateId: d.templateId,
+      items: [{ foodId: d.foodId, grams: 150 }],
+      ...extra,
+    });
+    const postMeal = (u: User, body: Record<string, unknown>) =>
+      request(http()).post('/meal-logs').set(auth(u)).send(body);
+    const mealCount = (u: User) =>
+      prisma.mealLog.count({ where: { userId: u.id } });
+
+    describe('C13: registros de refeição', () => {
+      it('registro novo → created; reenvio → existing, sem duplicar', async () => {
+        const u = await signUp();
+        const d = await createDiet(u);
+        const m = meal(d);
+        const first = await syncOk(u, { mealLogs: [m] });
+        expect(first.mealLogs).toEqual([{ id: m.id, status: 'created' }]);
+        const again = await syncOk(u, { mealLogs: [m] });
+        expect(again.mealLogs).toEqual([{ id: m.id, status: 'existing' }]);
+        expect(await mealCount(u)).toBe(1);
+        const got = await request(http())
+          .get(`/meal-logs/${m.id}`)
+          .set(auth(u))
+          .expect(200);
+        expect((got.body as { mealSlotId: string }).mealSlotId).toBe(d.slotId);
+      });
+
+      it('id de registro apagado pelo dono → error 410', async () => {
+        const u = await signUp();
+        const d = await createDiet(u);
+        const m = meal(d);
+        await postMeal(u, m).expect(201);
+        await request(http())
+          .delete(`/meal-logs/${m.id}`)
+          .set(auth(u))
+          .expect((r) => expect([200, 204]).toContain(r.status));
+        const res = await syncOk(u, { mealLogs: [m] });
+        expect(res.mealLogs).toEqual([
+          {
+            id: m.id,
+            status: 'error',
+            error: { statusCode: 410, message: 'Registro de refeição apagado' },
+          },
+        ]);
+      });
+
+      it('id de registro de outro usuário → error 409, sem tocar o dele', async () => {
+        const u = await signUp();
+        const other = await signUp();
+        const d = await createDiet(u);
+        const od = await createDiet(other);
+        const theirs = meal(od);
+        await postMeal(other, theirs).expect(201);
+        const res = await syncOk(u, { mealLogs: [meal(d, { id: theirs.id })] });
+        expect(res.mealLogs).toEqual([
+          {
+            id: theirs.id,
+            status: 'error',
+            error: {
+              statusCode: 409,
+              message: 'Registro de refeição já existe',
+            },
+          },
+        ]);
+        expect(await mealCount(u)).toBe(0);
+        expect(await mealCount(other)).toBe(1);
+      });
+
+      it('refeição, refeição modelo ou alimento inválidos → mesmo código e mensagem do POST /meal-logs, sem derrubar o lote', async () => {
+        const u = await signUp();
+        const other = await signUp();
+        const d = await createDiet(u);
+        const od = await createDiet(other);
+        const bads = [
+          meal(d, { mealSlotId: od.slotId, mealTemplateId: undefined }), // refeição alheia
+          meal(d, { mealSlotId: randomUUID(), mealTemplateId: undefined }), // refeição inexistente
+          meal(d, { mealSlotId: d.otherSlotId }), // modelo de outra refeição
+          meal(d, { items: [{ foodId: od.foodId, grams: 100 }] }), // alimento alheio
+          meal(d, { items: [{ foodId: randomUUID(), grams: 100 }] }), // alimento inexistente
+        ];
+        const good = meal(d);
+        const res = await syncOk(u, {
+          mealLogs: [bads[0], good, ...bads.slice(1)],
+        });
+        const byId = new Map(res.mealLogs.map((r) => [r.id, r]));
+        expect(byId.get(good.id)).toEqual({ id: good.id, status: 'created' });
+        for (const b of bads) {
+          const single = await postMeal(u, { ...b, id: randomUUID() });
+          expect(single.status).toBeGreaterThanOrEqual(400);
+          expect(byId.get(b.id)).toEqual({
+            id: b.id,
+            status: 'error',
+            error: {
+              statusCode: single.status,
+              message: (single.body as { message: string | string[] }).message,
+            },
+          });
+        }
+        expect(await mealCount(u)).toBe(1);
+      });
+
+      it('formato inválido, userId no item ou item que não é objeto → error 400 só nele', async () => {
+        const u = await signUp();
+        const d = await createDiet(u);
+        const noItems = meal(d, { items: [] });
+        const badDate = meal(d, { eatenAt: '2026-11-20 12:00' });
+        const withUser = meal(d, { userId: u.id });
+        const good = meal(d);
+        const res = await syncOk(u, {
+          mealLogs: [noItems, badDate, withUser, 42, good],
+        });
+        for (const r of res.mealLogs.slice(0, 3)) {
+          expect(r.status).toBe('error');
+          expect(r.error!.statusCode).toBe(400);
+          expect(Array.isArray(r.error!.message)).toBe(true);
+        }
+        expect(res.mealLogs[0].id).toBe(noItems.id);
+        expect(res.mealLogs[3]).toEqual({
+          id: null,
+          status: 'error',
+          error: { statusCode: 400, message: ['item deve ser um objeto'] },
+        });
+        expect(res.mealLogs[4]).toEqual({ id: good.id, status: 'created' });
+        const single = await postMeal(u, { ...noItems, id: randomUUID() });
+        expect(single.status).toBe(400);
+        expect(res.mealLogs[0].error!.message).toEqual(
+          (single.body as { message: string[] }).message,
+        );
+        expect(await mealCount(u)).toBe(1);
+      });
+
+      // Revisão do 17b: erro dentro de items (validação aninhada) não pode voltar com message vazia.
+      it('formato inválido dentro de items → error 400 com a mesma mensagem do POST /meal-logs', async () => {
+        const u = await signUp();
+        const d = await createDiet(u);
+        const badGrams = meal(d, { items: [{ foodId: d.foodId, grams: -5 }] });
+        const badFood = meal(d, { items: [{ foodId: 'x', grams: 100 }] });
+        const res = await syncOk(u, { mealLogs: [badGrams, badFood] });
+        for (const [i, b] of [badGrams, badFood].entries()) {
+          const single = await postMeal(u, { ...b, id: randomUUID() });
+          expect(single.status).toBe(400);
+          const message = (single.body as { message: string[] }).message;
+          expect(message.length).toBeGreaterThan(0);
+          expect(res.mealLogs[i]).toEqual({
+            id: b.id,
+            status: 'error',
+            error: { statusCode: 400, message },
+          });
+        }
+        expect(await mealCount(u)).toBe(0);
+      });
+
+      it('id repetido no lote segue a regra do C5', async () => {
+        const u = await signUp();
+        const d = await createDiet(u);
+        const m = meal(d);
+        const upper = { ...meal(d), id: m.id.toUpperCase() };
+        const bad = meal(d, { items: [{ foodId: randomUUID(), grams: 1 }] });
+        const badAgain = meal(d, { id: bad.id });
+        const res = await syncOk(u, { mealLogs: [m, upper, bad, badAgain] });
+        expect(res.mealLogs[0]).toEqual({ id: m.id, status: 'created' });
+        expect(res.mealLogs[1]).toEqual({ id: m.id, status: 'existing' });
+        expect(res.mealLogs[2].status).toBe('error');
+        expect(res.mealLogs[3]).toEqual(res.mealLogs[2]);
+        expect(await mealCount(u)).toBe(1);
+      });
+    });
+
+    it('C14: lote com sessões, séries e registros enviado duas vezes não duplica nada', async () => {
+      const u = await signUp();
+      const d = await createDiet(u);
+      const s1 = session(u, T(1), { finishedAt: T(2) });
+      const s2 = session(u, T(3));
+      const body = {
+        sessions: [s1, s2],
+        sets: [set(u, s1.id, 1), set(u, s1.id, 2), set(u, s2.id, 1)],
+        mealLogs: [
+          meal(d),
+          meal(d, {
+            eatenAt: T(19),
+            mealSlotId: d.otherSlotId,
+            mealTemplateId: undefined,
+          }),
+        ],
+      };
+      const first = await syncOk(u, body);
+      expect(first.mealLogs.map((r) => r.status)).toEqual([
+        'created',
+        'created',
+      ]);
+      const before = { ...(await counts(u)), meals: await mealCount(u) };
+      expect(before).toEqual({ sessions: 2, sets: 3, meals: 2 });
+      const second = await syncOk(u, body);
+      for (const list of [second.sessions, second.sets, second.mealLogs]) {
+        expect(list.every((r) => r.status === 'existing')).toBe(true);
+      }
+      expect(second.autoClosedSessionIds).toEqual([]);
+      expect({ ...(await counts(u)), meals: await mealCount(u) }).toEqual(
+        before,
+      );
     });
   });
 });
